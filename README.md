@@ -12,8 +12,11 @@ Script en Python para sincronizar bibliotecas musicales entre **Tidal** y **Appl
 
 * **Caché local (`match_cache.json`):** guarda las equivalencias ya resueltas para que las ejecuciones diarias tarden pocos segundos y reduzcan las peticiones a las APIs.
 * **Obtención automática del Bearer Token:** extrae `AM_BEARER_TOKEN` directamente desde `music.apple.com` en cada ejecución (con respaldo desde `.env` si falla).
-* **Tolerancia a errores `5xx`:** si Apple Music devuelve un error de servidor al añadir un lote, reintenta y procesa ese lote elemento a elemento para no interrumpir la sincronización.
-* **Aviso por correo electrónico:** si el token de usuario de Apple Music caduca (`401` o `403`), envía un email de aviso mediante Gmail SMTP.
+* **Tolerancia a errores:** gestiona límites de peticiones (`429`), fallos de red, *timeouts* y errores `400`/`404`/`5xx`. Si falla un lote al añadir música, reintenta y procesa elemento a elemento omitiendo solo los problemáticos para no detener la sincronización.
+* **Avisos por correo electrónico (Gmail SMTP):**
+  * Si el token de usuario de Apple Music caduca (`401` o `403`), detiene la ejecución y envía un aviso.
+  * Si al finalizar se acumulan tantos errores como indique `ERROR_EMAIL_THRESHOLD` (por defecto `5`), envía un resumen con estadísticas y el detalle de los fallos.
+  * Si ocurre un error crítico inesperado, envía una notificación.
 
 ## Requisitos
 
@@ -41,10 +44,11 @@ STOREFRONT=es
 # Opcional (respaldo si falla la extracción automática)
 AM_BEARER_TOKEN=tu_bearer_token
 
-# Opcional (avisos por email cuando caduque el token)
+# Opcional (avisos y resúmenes por email)
 SMTP_EMAIL=tu_correo@gmail.com
 SMTP_APP_PASSWORD=xxxx xxxx xxxx xxxx
 ALERT_TO_EMAIL=tu_correo@gmail.com
+ERROR_EMAIL_THRESHOLD=5
 ```
 
 ### Cómo obtener `AM_USER_TOKEN`
