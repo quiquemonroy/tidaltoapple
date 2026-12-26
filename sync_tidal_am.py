@@ -234,7 +234,20 @@ def add_to_am_library(resource_type, ids):
         batch = ids[i : i + 25]
         url = f"https://amp-api.music.apple.com/v1/me/library?ids[{resource_type}]={','.join(batch)}"
         r = am_request("POST", url)
-        r.raise_for_status()
+        if r.status_code >= 500:
+            time.sleep(2)
+            r = am_request("POST", url)
+        if r.status_code >= 500:
+            print(f"  Aviso: lote de {resource_type} con error {r.status_code}, probando uno a uno...", flush=True)
+            for item_id in batch:
+                r_one = am_request("POST", f"https://amp-api.music.apple.com/v1/me/library?ids[{resource_type}]={item_id}")
+                if r_one.status_code >= 500:
+                    print(f"    Omitido {resource_type} {item_id} (HTTP {r_one.status_code})", flush=True)
+                else:
+                    r_one.raise_for_status()
+                time.sleep(0.3)
+        else:
+            r.raise_for_status()
         time.sleep(0.5)
 
 
@@ -257,10 +270,24 @@ def delete_am_playlist(playlist_id):
 
 def add_tracks_to_am_playlist(playlist_id, song_ids):
     url = f"https://amp-api.music.apple.com/v1/me/library/playlists/{playlist_id}/tracks"
-    for i in range(0, len(song_ids), 50):
-        batch = [{"id": sid, "type": "songs"} for sid in song_ids[i : i + 50]]
+    for i in range(0, len(song_ids), 25):
+        batch_ids = song_ids[i : i + 25]
+        batch = [{"id": sid, "type": "songs"} for sid in batch_ids]
         r = am_request("POST", url, json={"data": batch})
-        r.raise_for_status()
+        if r.status_code >= 500:
+            time.sleep(2)
+            r = am_request("POST", url, json={"data": batch})
+        if r.status_code >= 500:
+            print(f"  Aviso: lote con error {r.status_code}, probando canción a canción...", flush=True)
+            for sid in batch_ids:
+                r_one = am_request("POST", url, json={"data": [{"id": sid, "type": "songs"}]})
+                if r_one.status_code >= 500:
+                    print(f"    Omitida canción {sid} (HTTP {r_one.status_code})", flush=True)
+                else:
+                    r_one.raise_for_status()
+                time.sleep(0.3)
+        else:
+            r.raise_for_status()
         time.sleep(0.5)
 
 
