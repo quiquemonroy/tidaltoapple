@@ -255,6 +255,7 @@ def create_am_playlist(name):
     url = "https://amp-api.music.apple.com/v1/me/library/playlists"
     r = am_request("POST", url, json={"attributes": {"name": name}})
     r.raise_for_status()
+    time.sleep(2)
     return r.json()["data"][0]["id"]
 
 
@@ -274,14 +275,14 @@ def add_tracks_to_am_playlist(playlist_id, song_ids):
         batch_ids = song_ids[i : i + 25]
         batch = [{"id": sid, "type": "songs"} for sid in batch_ids]
         r = am_request("POST", url, json={"data": batch})
-        if r.status_code >= 500:
-            time.sleep(2)
+        if r.status_code in (400, 404) or r.status_code >= 500:
+            time.sleep(3)
             r = am_request("POST", url, json={"data": batch})
-        if r.status_code >= 500:
+        if r.status_code in (400, 404) or r.status_code >= 500:
             print(f"  Aviso: lote con error {r.status_code}, probando canción a canción...", flush=True)
             for sid in batch_ids:
                 r_one = am_request("POST", url, json={"data": [{"id": sid, "type": "songs"}]})
-                if r_one.status_code >= 500:
+                if r_one.status_code in (400, 404) or r_one.status_code >= 500:
                     print(f"    Omitida canción {sid} (HTTP {r_one.status_code})", flush=True)
                 else:
                     r_one.raise_for_status()
