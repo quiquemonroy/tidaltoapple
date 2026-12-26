@@ -633,8 +633,7 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors, full_sync=False):
 
 
 def sync_favorite_tracks(tidal, cache, stats, errors, full_sync=False):
-    print("
-=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
+    print("\n=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
     known_tidal = set(cache.setdefault("known_tidal_tracks", []))
 
     if full_sync:
@@ -703,8 +702,7 @@ def sync_favorite_tracks(tidal, cache, stats, errors, full_sync=False):
         print("  -> Tidal: Sin cambios.", flush=True)
 
 def sync_favorite_albums(tidal, cache, stats, errors, full_sync=False):
-    print("
-=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
+    print("\n=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
     known_tidal = set(cache.setdefault("known_tidal_albums", []))
 
     if full_sync:
