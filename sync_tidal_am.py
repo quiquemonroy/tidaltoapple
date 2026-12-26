@@ -211,7 +211,11 @@ def am_paginate(url, errors):
         data = r.json()
         items.extend(data.get("data", []))
         next_url = data.get("next")
-        url = f"https://amp-api.music.apple.com{next_url}" if next_url else None
+        if next_url:
+            sep = "&" if "?" in next_url else "?"
+            url = f"https://amp-api.music.apple.com{next_url}" + ("" if "include=catalog" in next_url else f"{sep}include=catalog")
+        else:
+            url = None
         time.sleep(0.15)
     return items
 
@@ -223,10 +227,13 @@ def normalize_text(text):
 
 
 def extract_am_catalog_id(item):
-    play_params = item.get("attributes", {}).get("playParams", {})
-    cid = play_params.get("catalogId") or play_params.get("id")
-    return str(cid) if cid and not str(cid).startswith(("i.", "l.")) else None
-
+    cid = item.get("attributes", {}).get("playParams", {}).get("catalogId")
+    if cid:
+        return cid
+    rel_data = item.get("relationships", {}).get("catalog", {}).get("data", [])
+    if rel_data:
+        return rel_data[0].get("id")
+    return None
 
 def enrich_am_songs_meta(catalog_ids, cache, errors):
     missing = [cid for cid in catalog_ids if cid and cid not in cache["am_song_to_meta"]]
@@ -510,7 +517,7 @@ def find_tidal_album(tidal, meta, cache):
 
 def am_fetch_recently_added(errors, max_items=100):
     items = []
-    url = "https://amp-api.music.apple.com/v1/me/library/recently-added?limit=25"
+    url = "https://amp-api.music.apple.com/v1/me/library/recently-added?limit=25&include=catalog"
     while url and len(items) < max_items:
         r = am_request("GET", url)
         if r is None:
