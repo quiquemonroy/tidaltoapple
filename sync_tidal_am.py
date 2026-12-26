@@ -216,6 +216,12 @@ def am_paginate(url, errors):
     return items
 
 
+def normalize_text(text):
+    if not text:
+        return ""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
 def extract_am_catalog_id(item):
     play_params = item.get("attributes", {}).get("playParams", {})
     cid = play_params.get("catalogId") or play_params.get("id")
@@ -520,16 +526,44 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
                     errors,
                 )
                 am_cids_set = {c for c in (extract_am_catalog_id(t) for t in am_tracks_raw) if c}
+                enrich_am_songs_meta(list(am_cids_set), cache, errors)
+                am_isrcs_set = {
+                    cache["am_song_to_meta"][c]["isrc"]
+                    for c in am_cids_set
+                    if cache["am_song_to_meta"].get(c) and cache["am_song_to_meta"][c].get("isrc")
+                }
+                am_name_artist_set = {
+                    (
+                        normalize_text(t.get("attributes", {}).get("name", "")),
+                        normalize_text(t.get("attributes", {}).get("artistName", "")),
+                    )
+                    for t in am_tracks_raw
+                }
             else:
                 am_id = create_am_playlist(name)
                 am_cids_set = set()
+                am_isrcs_set = set()
+                am_name_artist_set = set()
 
             to_add_am = []
             for t in tidal_paginate(tpl.tracks, limit=100):
-                am_song_id = find_am_song_by_isrc(getattr(t, "isrc", None), cache, errors)
+                isrc = getattr(t, "isrc", None)
+                t_name = normalize_text(getattr(t, "name", ""))
+                t_artist = normalize_text(getattr(getattr(t, "artist", None), "name", ""))
+
+                if isrc and isrc in am_isrcs_set:
+                    continue
+                if t_name and (t_name, t_artist) in am_name_artist_set:
+                    continue
+
+                am_song_id = find_am_song_by_isrc(isrc, cache, errors)
                 if am_song_id and am_song_id not in am_cids_set:
                     to_add_am.append(am_song_id)
                     am_cids_set.add(am_song_id)
+                    if isrc:
+                        am_isrcs_set.add(isrc)
+                    if t_name:
+                        am_name_artist_set.add((t_name, t_artist))
 
             if to_add_am:
                 added = add_tracks_to_am_playlist(am_id, name, to_add_am, errors)
