@@ -425,7 +425,10 @@ def tidal_paginate(fetch_fn, limit=100):
     items = []
     offset = 0
     while True:
-        batch = fetch_fn(limit=limit, offset=offset)
+        try:
+            batch = fetch_fn(limit=limit, offset=offset)
+        except TypeError:
+            return fetch_fn()
         if not batch:
             break
         items.extend(batch)
