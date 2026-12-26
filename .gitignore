@@ -5,3 +5,4 @@ __pycache__/
 tidal_session.json
 *.log
 .idea/
+match_cache.json
