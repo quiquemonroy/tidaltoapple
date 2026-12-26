@@ -540,27 +540,34 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
     print("\n=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
     tidal_favs = tidal.user.favorites.tracks()
     tidal_ids_set = {t.id for t in tidal_favs}
+    print(f"  Leídas {len(tidal_favs)} favoritas en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
 
     am_songs_raw = am_paginate("https://amp-api.music.apple.com/v1/me/library/songs?limit=100", errors)
     am_cids = [extract_am_catalog_id(s) for s in am_songs_raw]
     am_cids_set = {c for c in am_cids if c}
+    print(f"  Leídas {len(am_cids_set)} canciones en AM. Obteniendo metadatos faltantes...", flush=True)
     enrich_am_songs_meta(list(am_cids_set), cache, errors)
 
     to_add_am = []
-    for t in tidal_favs:
+    total_t = len(tidal_favs)
+    for idx, t in enumerate(tidal_favs, 1):
         am_song_id = find_am_song_by_isrc(getattr(t, "isrc", None), cache, errors)
         if am_song_id and am_song_id not in am_cids_set:
             to_add_am.append(am_song_id)
             am_cids_set.add(am_song_id)
+        if idx % 50 == 0 or idx == total_t:
+            print(f"  [Tidal -> AM] Revisadas {idx}/{total_t} favoritas ({len(to_add_am)} pendientes de añadir)...", flush=True)
     if to_add_am:
         added = add_to_am_library("songs", to_add_am, errors)
         stats["fav_tracks_am"] += added
-        print(f"  -> AM: +{added} canciones", flush=True)
+        print(f"  -> AM: +{added} canciones añadidas", flush=True)
+    else:
+        print("  -> AM: Sin cambios.", flush=True)
 
     added_tidal = 0
-    for cid in am_cids:
-        if not cid:
-            continue
+    valid_am_cids = [c for c in am_cids if c]
+    total_a = len(valid_am_cids)
+    for idx, cid in enumerate(valid_am_cids, 1):
         meta = cache["am_song_to_meta"].get(cid)
         tid = find_tidal_track(tidal, meta, cache)
         if tid and tid not in tidal_ids_set:
@@ -571,36 +578,47 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
             except Exception as e:
                 errors.append(f"Error añadiendo canción {tid} a favoritas de Tidal: {e}")
             time.sleep(0.15)
+        if idx % 50 == 0 or idx == total_a:
+            print(f"  [AM -> Tidal] Revisadas {idx}/{total_a} canciones (+{added_tidal} añadidas)...", flush=True)
     if added_tidal:
         stats["fav_tracks_tidal"] += added_tidal
-        print(f"  -> Tidal: +{added_tidal} canciones", flush=True)
+        print(f"  -> Tidal: +{added_tidal} canciones añadidas", flush=True)
+    else:
+        print("  -> Tidal: Sin cambios.", flush=True)
 
 
 def sync_favorite_albums(tidal, cache, stats, errors):
     print("\n=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
     tidal_albums = tidal.user.favorites.albums()
     tidal_ids_set = {a.id for a in tidal_albums}
+    print(f"  Leídos {len(tidal_albums)} álbumes en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
 
     am_albums_raw = am_paginate("https://amp-api.music.apple.com/v1/me/library/albums?limit=100", errors)
     am_cids = [extract_am_catalog_id(a) for a in am_albums_raw]
     am_cids_set = {c for c in am_cids if c}
+    print(f"  Leídos {len(am_cids_set)} álbumes en AM. Obteniendo metadatos faltantes...", flush=True)
     enrich_am_albums_meta(list(am_cids_set), cache, errors)
 
     to_add_am = []
-    for a in tidal_albums:
+    total_t = len(tidal_albums)
+    for idx, a in enumerate(tidal_albums, 1):
         am_album_id = find_am_album_by_upc(getattr(a, "upc", None), cache, errors)
         if am_album_id and am_album_id not in am_cids_set:
             to_add_am.append(am_album_id)
             am_cids_set.add(am_album_id)
+        if idx % 25 == 0 or idx == total_t:
+            print(f"  [Tidal -> AM] Revisados {idx}/{total_t} álbumes ({len(to_add_am)} pendientes de añadir)...", flush=True)
     if to_add_am:
         added = add_to_am_library("albums", to_add_am, errors)
         stats["albums_am"] += added
-        print(f"  -> AM: +{added} álbumes", flush=True)
+        print(f"  -> AM: +{added} álbumes añadidos", flush=True)
+    else:
+        print("  -> AM: Sin cambios.", flush=True)
 
     added_tidal = 0
-    for cid in am_cids:
-        if not cid:
-            continue
+    valid_am_cids = [c for c in am_cids if c]
+    total_a = len(valid_am_cids)
+    for idx, cid in enumerate(valid_am_cids, 1):
         meta = cache["am_album_to_meta"].get(cid)
         tid = find_tidal_album(tidal, meta, cache)
         if tid and tid not in tidal_ids_set:
@@ -611,9 +629,13 @@ def sync_favorite_albums(tidal, cache, stats, errors):
             except Exception as e:
                 errors.append(f"Error añadiendo álbum {tid} a Tidal: {e}")
             time.sleep(0.15)
+        if idx % 25 == 0 or idx == total_a:
+            print(f"  [AM -> Tidal] Revisados {idx}/{total_a} álbumes (+{added_tidal} añadidos)...", flush=True)
     if added_tidal:
         stats["albums_tidal"] += added_tidal
-        print(f"  -> Tidal: +{added_tidal} álbumes", flush=True)
+        print(f"  -> Tidal: +{added_tidal} álbumes añadidos", flush=True)
+    else:
+        print("  -> Tidal: Sin cambios.", flush=True)
 
 
 def sync_all():
