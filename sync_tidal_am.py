@@ -421,6 +421,20 @@ def add_tracks_to_am_playlist(playlist_id, playlist_name, song_ids, errors):
 
 # --- TIDAL SEARCH HELPERS ---
 
+def tidal_paginate(fetch_fn, limit=100):
+    items = []
+    offset = 0
+    while True:
+        batch = fetch_fn(limit=limit, offset=offset)
+        if not batch:
+            break
+        items.extend(batch)
+        if len(batch) < limit:
+            break
+        offset += len(batch)
+        time.sleep(0.15)
+    return items
+
 def find_tidal_track(tidal, meta, cache):
     if not meta:
         return None
@@ -489,7 +503,7 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
     print("\n=== Sincronizando Playlists (Tidal -> Apple Music) ===", flush=True)
     am_pl_items = am_paginate("https://amp-api.music.apple.com/v1/me/library/playlists?limit=100", errors)
     am_playlists = {pl["attributes"]["name"]: pl["id"] for pl in am_pl_items}
-    tidal_playlists = tidal.user.playlists()
+    tidal_playlists = tidal_paginate(tidal.user.playlists, limit=50)
     tidal_names = {tpl.name for tpl in tidal_playlists}
 
     for tpl in tidal_playlists:
@@ -508,7 +522,7 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
                 am_cids_set = set()
 
             to_add_am = []
-            for t in tpl.tracks():
+            for t in tidal_paginate(tpl.tracks, limit=100):
                 am_song_id = find_am_song_by_isrc(getattr(t, "isrc", None), cache, errors)
                 if am_song_id and am_song_id not in am_cids_set:
                     to_add_am.append(am_song_id)
@@ -542,7 +556,7 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
 
 def sync_favorite_tracks(tidal, cache, stats, errors):
     print("\n=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
-    tidal_favs = tidal.user.favorites.tracks()
+    tidal_favs = tidal_paginate(tidal.user.favorites.tracks, limit=100)
     tidal_ids_set = {t.id for t in tidal_favs}
     print(f"  Leídas {len(tidal_favs)} favoritas en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
 
@@ -596,7 +610,7 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
 
 def sync_favorite_albums(tidal, cache, stats, errors):
     print("\n=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
-    tidal_albums = tidal.user.favorites.albums()
+    tidal_albums = tidal_paginate(tidal.user.favorites.albums, limit=50)
     tidal_ids_set = {a.id for a in tidal_albums}
     print(f"  Leídos {len(tidal_albums)} álbumes en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
 
