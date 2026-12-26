@@ -783,7 +783,7 @@ def sync_all():
     errors = []
     try:
         tidal = get_tidal_session()
-        full_sync = ("--full" in sys.argv) or (datetime.datetime.now().weekday() == 6)
+        full_sync = ("--full" in sys.argv) or (datetime.now().weekday() == 6)
         modo = "COMPLETO (domingo o --full)" if full_sync else "INCREMENTAL (diario)"
         print(f"=== Modo de sincronización: {modo} ===", flush=True)
         sync_playlists_tidal_to_am(tidal, cache, stats, errors, full_sync=full_sync)
