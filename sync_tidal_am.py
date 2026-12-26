@@ -508,7 +508,39 @@ def find_tidal_album(tidal, meta, cache):
 
 # --- BLOQUES DE SINCRONIZACIÓN ---
 
-def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
+def am_fetch_recently_added(errors, max_items=100):
+    items = []
+    url = "https://amp-api.music.apple.com/v1/me/library/recently-added?limit=25"
+    while url and len(items) < max_items:
+        r = am_request("GET", url)
+        if r is None:
+            errors.append(f"Error de red/timeout en {url}")
+            break
+        if r.status_code != 200:
+            errors.append(f"HTTP {r.status_code} en {url}")
+            break
+        data = r.json()
+        batch = data.get("data", [])
+        if not batch:
+            break
+        items.extend(batch)
+        next_url = data.get("next")
+        url = f"https://amp-api.music.apple.com{next_url}" if next_url else None
+        time.sleep(0.2)
+    return items[:max_items]
+
+
+def tidal_recent(fetch_fn, limit=50):
+    try:
+        return fetch_fn(limit=limit, offset=0, order="DATE", order_direction="DESC")
+    except TypeError:
+        try:
+            return fetch_fn(limit=limit, offset=0)
+        except TypeError:
+            return fetch_fn()
+
+
+def sync_playlists_tidal_to_am(tidal, cache, stats, errors, full_sync=False):
     print("\n=== Sincronizando Playlists (Tidal -> Apple Music) ===", flush=True)
     am_pl_items = am_paginate("https://amp-api.music.apple.com/v1/me/library/playlists?limit=100", errors)
     am_playlists = {pl["attributes"]["name"]: pl["id"] for pl in am_pl_items}
@@ -519,6 +551,12 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
         name = tpl.name
         print(f"Playlist: {name}", flush=True)
         try:
+            last_updated = str(getattr(tpl, "last_updated", "") or "")
+            pl_cache = cache.setdefault("playlist_updated", {})
+            if not full_sync and name in am_playlists and last_updated and pl_cache.get(name) == last_updated:
+                print("  Sin cambios (sin modificaciones desde última sync).", flush=True)
+                continue
+
             if name in am_playlists:
                 am_id = am_playlists[name]
                 am_tracks_raw = am_paginate(
@@ -577,6 +615,9 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
             msg = f"Error procesando playlist '{name}': {e}"
             print(f"  {msg}", flush=True)
             errors.append(msg)
+        else:
+            if last_updated:
+                pl_cache[name] = last_updated
         finally:
             save_cache(cache)
 
@@ -591,17 +632,30 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
                     stats["pl_deleted_am"] += 1
 
 
-def sync_favorite_tracks(tidal, cache, stats, errors):
-    print("\n=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
-    tidal_favs = tidal_paginate(tidal.user.favorites.tracks, limit=100)
-    tidal_ids_set = {t.id for t in tidal_favs}
-    print(f"  Leídas {len(tidal_favs)} favoritas en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
+def sync_favorite_tracks(tidal, cache, stats, errors, full_sync=False):
+    print("
+=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
+    known_tidal = set(cache.setdefault("known_tidal_tracks", []))
 
-    am_songs_raw = am_paginate("https://amp-api.music.apple.com/v1/me/library/songs?limit=100", errors)
-    am_cids = [extract_am_catalog_id(s) for s in am_songs_raw]
-    am_cids_set = {c for c in am_cids if c}
-    print(f"  Leídas {len(am_cids_set)} canciones en AM. Obteniendo metadatos faltantes...", flush=True)
-    enrich_am_songs_meta(list(am_cids_set), cache, errors)
+    if full_sync:
+        tidal_favs = tidal_paginate(tidal.user.favorites.tracks, limit=100)
+        tidal_ids_set = {t.id for t in tidal_favs}
+        known_tidal.update(tidal_ids_set)
+        print(f"  [COMPLETO] Leídas {len(tidal_favs)} favoritas en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
+        am_songs_raw = am_paginate("https://amp-api.music.apple.com/v1/me/library/songs?limit=100", errors)
+        am_cids = [extract_am_catalog_id(s) for s in am_songs_raw]
+        am_cids_set = {c for c in am_cids if c}
+    else:
+        tidal_favs = tidal_recent(tidal.user.favorites.tracks, limit=100)
+        tidal_ids_set = {t.id for t in tidal_favs} | known_tidal
+        print(f"  [INCREMENTAL] Leídas {len(tidal_favs)} favoritas recientes en Tidal. Leyendo recientes en AM...", flush=True)
+        recent_am = am_fetch_recently_added(errors, max_items=100)
+        am_songs_raw = [x for x in recent_am if x.get("type") == "library-songs"]
+        am_cids = [extract_am_catalog_id(s) for s in am_songs_raw]
+        am_cids_set = {c for c in am_cids if c} | set(cache.get("am_song_to_meta", {}).keys())
+
+    print(f"  Leídas {len([c for c in am_cids if c])} canciones en AM. Obteniendo metadatos faltantes...", flush=True)
+    enrich_am_songs_meta([c for c in am_cids if c], cache, errors)
     save_cache(cache)
 
     to_add_am = []
@@ -631,31 +685,47 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
             try:
                 tidal.user.favorites.add_track(tid)
                 tidal_ids_set.add(tid)
+                known_tidal.add(tid)
                 added_tidal += 1
             except Exception as e:
                 errors.append(f"Error añadiendo canción {tid} a favoritas de Tidal: {e}")
             time.sleep(0.15)
         if idx % 50 == 0 or idx == total_a:
+            cache["known_tidal_tracks"] = list(known_tidal)
             save_cache(cache)
             print(f"  [AM -> Tidal] Revisadas {idx}/{total_a} canciones (+{added_tidal} añadidas)...", flush=True)
+    cache["known_tidal_tracks"] = list(known_tidal)
+    save_cache(cache)
     if added_tidal:
         stats["fav_tracks_tidal"] += added_tidal
         print(f"  -> Tidal: +{added_tidal} canciones añadidas", flush=True)
     else:
         print("  -> Tidal: Sin cambios.", flush=True)
 
+def sync_favorite_albums(tidal, cache, stats, errors, full_sync=False):
+    print("
+=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
+    known_tidal = set(cache.setdefault("known_tidal_albums", []))
 
-def sync_favorite_albums(tidal, cache, stats, errors):
-    print("\n=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
-    tidal_albums = tidal_paginate(tidal.user.favorites.albums, limit=50)
-    tidal_ids_set = {a.id for a in tidal_albums}
-    print(f"  Leídos {len(tidal_albums)} álbumes en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
+    if full_sync:
+        tidal_albums = tidal_paginate(tidal.user.favorites.albums, limit=50)
+        tidal_ids_set = {a.id for a in tidal_albums}
+        known_tidal.update(tidal_ids_set)
+        print(f"  [COMPLETO] Leídos {len(tidal_albums)} álbumes en Tidal. Leyendo biblioteca de Apple Music...", flush=True)
+        am_albums_raw = am_paginate("https://amp-api.music.apple.com/v1/me/library/albums?limit=100", errors)
+        am_cids = [extract_am_catalog_id(a) for a in am_albums_raw]
+        am_cids_set = {c for c in am_cids if c}
+    else:
+        tidal_albums = tidal_recent(tidal.user.favorites.albums, limit=50)
+        tidal_ids_set = {a.id for a in tidal_albums} | known_tidal
+        print(f"  [INCREMENTAL] Leídos {len(tidal_albums)} álbumes recientes en Tidal. Leyendo recientes en AM...", flush=True)
+        recent_am = am_fetch_recently_added(errors, max_items=100)
+        am_albums_raw = [x for x in recent_am if x.get("type") == "library-albums"]
+        am_cids = [extract_am_catalog_id(a) for a in am_albums_raw]
+        am_cids_set = {c for c in am_cids if c} | set(cache.get("am_album_to_meta", {}).keys())
 
-    am_albums_raw = am_paginate("https://amp-api.music.apple.com/v1/me/library/albums?limit=100", errors)
-    am_cids = [extract_am_catalog_id(a) for a in am_albums_raw]
-    am_cids_set = {c for c in am_cids if c}
-    print(f"  Leídos {len(am_cids_set)} álbumes en AM. Obteniendo metadatos faltantes...", flush=True)
-    enrich_am_albums_meta(list(am_cids_set), cache, errors)
+    print(f"  Leídos {len([c for c in am_cids if c])} álbumes en AM. Obteniendo metadatos faltantes...", flush=True)
+    enrich_am_albums_meta([c for c in am_cids if c], cache, errors)
     save_cache(cache)
 
     to_add_am = []
@@ -685,19 +755,22 @@ def sync_favorite_albums(tidal, cache, stats, errors):
             try:
                 tidal.user.favorites.add_album(tid)
                 tidal_ids_set.add(tid)
+                known_tidal.add(tid)
                 added_tidal += 1
             except Exception as e:
                 errors.append(f"Error añadiendo álbum {tid} a Tidal: {e}")
             time.sleep(0.15)
         if idx % 25 == 0 or idx == total_a:
+            cache["known_tidal_albums"] = list(known_tidal)
             save_cache(cache)
             print(f"  [AM -> Tidal] Revisados {idx}/{total_a} álbumes (+{added_tidal} añadidos)...", flush=True)
+    cache["known_tidal_albums"] = list(known_tidal)
+    save_cache(cache)
     if added_tidal:
         stats["albums_tidal"] += added_tidal
         print(f"  -> Tidal: +{added_tidal} álbumes añadidos", flush=True)
     else:
         print("  -> Tidal: Sin cambios.", flush=True)
-
 
 def sync_all():
     cache = load_cache()
@@ -712,9 +785,12 @@ def sync_all():
     errors = []
     try:
         tidal = get_tidal_session()
-        sync_playlists_tidal_to_am(tidal, cache, stats, errors)
-        sync_favorite_albums(tidal, cache, stats, errors)
-        sync_favorite_tracks(tidal, cache, stats, errors)
+        full_sync = ("--full" in sys.argv) or (datetime.datetime.now().weekday() == 6)
+        modo = "COMPLETO (domingo o --full)" if full_sync else "INCREMENTAL (diario)"
+        print(f"=== Modo de sincronización: {modo} ===", flush=True)
+        sync_playlists_tidal_to_am(tidal, cache, stats, errors, full_sync=full_sync)
+        sync_favorite_albums(tidal, cache, stats, errors, full_sync=full_sync)
+        sync_favorite_tracks(tidal, cache, stats, errors, full_sync=full_sync)
         print(f"\nSincronización completada. Errores/omisiones: {len(errors)}", flush=True)
         if len(errors) >= ERROR_EMAIL_THRESHOLD:
             send_summary_email(stats, errors)
