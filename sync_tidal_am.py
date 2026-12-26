@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import smtplib
 import sys
 import time
@@ -12,7 +13,6 @@ from dotenv import load_dotenv
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
-AM_BEARER_TOKEN = os.getenv("AM_BEARER_TOKEN")
 AM_USER_TOKEN = os.getenv("AM_USER_TOKEN")
 STOREFRONT = os.getenv("STOREFRONT", "es")
 SMTP_EMAIL = os.getenv("SMTP_EMAIL")
@@ -22,8 +22,31 @@ ALERT_TO_EMAIL = os.getenv("ALERT_TO_EMAIL", SMTP_EMAIL)
 TIDAL_SESSION_FILE = os.path.join(BASE_DIR, "tidal_session.json")
 CACHE_FILE = os.path.join(BASE_DIR, "match_cache.json")
 
-if not AM_BEARER_TOKEN or not AM_USER_TOKEN:
-    raise ValueError("Faltan AM_BEARER_TOKEN o AM_USER_TOKEN en el archivo .env")
+if not AM_USER_TOKEN:
+    raise ValueError("Falta AM_USER_TOKEN en el archivo .env")
+
+
+def fetch_am_bearer_token():
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        r = requests.get("https://music.apple.com", headers=headers, timeout=15)
+        r.raise_for_status()
+        match_js = re.search(r'/(assets/index[^"\']+\.js)', r.text)
+        if not match_js:
+            return None
+        js_url = f"https://music.apple.com/{match_js.group(1)}"
+        r_js = requests.get(js_url, headers=headers, timeout=20)
+        r_js.raise_for_status()
+        match_token = re.search(r'(eyJh[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)', r_js.text)
+        return match_token.group(1) if match_token else None
+    except Exception as e:
+        print(f"Aviso: no se pudo extraer AM_BEARER_TOKEN automáticamente ({e}).", flush=True)
+        return None
+
+
+AM_BEARER_TOKEN = fetch_am_bearer_token() or os.getenv("AM_BEARER_TOKEN")
+if not AM_BEARER_TOKEN:
+    raise ValueError("No se pudo obtener AM_BEARER_TOKEN ni automáticamente ni desde .env")
 
 AM_HEADERS = {
     "Authorization": f"Bearer {AM_BEARER_TOKEN}",
@@ -64,8 +87,8 @@ def send_token_expired_email(status_code):
     msg["To"] = ALERT_TO_EMAIL
     msg.set_content(
         f"La sincronización entre Tidal y Apple Music ha fallado con error HTTP {status_code}.\n\n"
-        "El token de Apple Music ha caducado o no es válido.\n"
-        "Actualiza AM_BEARER_TOKEN y AM_USER_TOKEN en ~/tidaltoapple/.env en la Raspberry Pi."
+        "El token de usuario de Apple Music (AM_USER_TOKEN) ha caducado o no es válido.\n"
+        "Actualiza AM_USER_TOKEN en ~/tidaltoapple/.env en la Raspberry Pi."
     )
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as smtp:
@@ -314,7 +337,6 @@ def sync_playlists_tidal_to_am(tidal, cache):
     tidal_playlists = tidal.user.playlists()
     tidal_names = {tpl.name for tpl in tidal_playlists}
 
-    # 1. Crear o actualizar playlists de Tidal en Apple Music
     for tpl in tidal_playlists:
         name = tpl.name
         print(f"Playlist: {name}", flush=True)
@@ -342,7 +364,6 @@ def sync_playlists_tidal_to_am(tidal, cache):
         else:
             print("  Sin cambios.", flush=True)
 
-    # 2. Borrar en Apple Music las playlists que no existen en Tidal
     if tidal_names:
         for pl in am_pl_items:
             attrs = pl.get("attributes", {})
@@ -363,7 +384,6 @@ def sync_favorite_tracks(tidal, cache):
     am_cids_set = {c for c in am_cids if c}
     enrich_am_songs_meta(list(am_cids_set), cache)
 
-    # Tidal -> Apple Music
     to_add_am = []
     for t in tidal_favs:
         am_song_id = find_am_song_by_isrc(getattr(t, "isrc", None), cache)
@@ -374,7 +394,6 @@ def sync_favorite_tracks(tidal, cache):
         add_to_am_library("songs", to_add_am)
         print(f"  -> AM: +{len(to_add_am)} canciones", flush=True)
 
-    # Apple Music -> Tidal
     added_tidal = 0
     for cid in am_cids:
         if not cid:
@@ -400,7 +419,6 @@ def sync_favorite_albums(tidal, cache):
     am_cids_set = {c for c in am_cids if c}
     enrich_am_albums_meta(list(am_cids_set), cache)
 
-    # Tidal -> Apple Music
     to_add_am = []
     for a in tidal_albums:
         am_album_id = find_am_album_by_upc(getattr(a, "upc", None), cache)
@@ -411,7 +429,6 @@ def sync_favorite_albums(tidal, cache):
         add_to_am_library("albums", to_add_am)
         print(f"  -> AM: +{len(to_add_am)} álbumes", flush=True)
 
-    # Apple Music -> Tidal
     added_tidal = 0
     for cid in am_cids:
         if not cid:
