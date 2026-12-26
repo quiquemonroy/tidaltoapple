@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
-
+#sdfsdfsdf
 AM_BEARER_TOKEN = os.getenv("AM_BEARER_TOKEN")
 AM_USER_TOKEN = os.getenv("AM_USER_TOKEN")
 STOREFRONT = os.getenv("STOREFRONT", "es")
