@@ -1,7 +1,10 @@
 import json
 import os
+import smtplib
+import sys
 import time
 from datetime import datetime
+from email.message import EmailMessage
 import requests
 import tidalapi
 from dotenv import load_dotenv
@@ -12,6 +15,9 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 AM_BEARER_TOKEN = os.getenv("AM_BEARER_TOKEN")
 AM_USER_TOKEN = os.getenv("AM_USER_TOKEN")
 STOREFRONT = os.getenv("STOREFRONT", "es")
+SMTP_EMAIL = os.getenv("SMTP_EMAIL")
+SMTP_APP_PASSWORD = os.getenv("SMTP_APP_PASSWORD")
+ALERT_TO_EMAIL = os.getenv("ALERT_TO_EMAIL", SMTP_EMAIL)
 TIDAL_SESSION_FILE = os.path.join(BASE_DIR, "tidal_session.json")
 
 if not AM_BEARER_TOKEN or not AM_USER_TOKEN:
@@ -24,6 +30,28 @@ AM_HEADERS = {
     "Referer": "https://music.apple.com/",
     "Content-Type": "application/json",
 }
+
+
+def send_token_expired_email(status_code):
+    if not SMTP_EMAIL or not SMTP_APP_PASSWORD or not ALERT_TO_EMAIL:
+        print("Aviso: faltan variables SMTP en .env, no se pudo enviar el email.", flush=True)
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = "Token de Apple Music caducado (Tidal -> Apple Music)"
+    msg["From"] = SMTP_EMAIL
+    msg["To"] = ALERT_TO_EMAIL
+    msg.set_content(
+        f"La sincronización de Tidal a Apple Music ha fallado con error HTTP {status_code}.\n\n"
+        "El token de Apple Music ha caducado o no es válido.\n"
+        "Obtén los nuevos AM_BEARER_TOKEN y AM_USER_TOKEN en music.apple.com "
+        "y actualízalos en ~/tidaltoapple/.env en la Raspberry Pi."
+    )
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as smtp:
+        smtp.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
+        smtp.send_message(msg)
+    print(f"Email de aviso enviado a {ALERT_TO_EMAIL}.", flush=True)
 
 
 def get_tidal_session():
@@ -41,7 +69,7 @@ def get_tidal_session():
         if session.check_login():
             return session
 
-    print("Iniciando sesión en Tidal (solo necesario la primera vez)...")
+    print("Iniciando sesión en Tidal (solo necesario la primera vez)...", flush=True)
     session.login_oauth_simple()
     with open(TIDAL_SESSION_FILE, "w") as f:
         json.dump(
@@ -103,6 +131,8 @@ def find_am_song_by_isrc(isrc):
         return None
     url = f"https://amp-api.music.apple.com/v1/catalog/{STOREFRONT}/songs?filter[isrc]={isrc}"
     r = requests.get(url, headers=AM_HEADERS, timeout=15)
+    if r.status_code in (401, 403):
+        r.raise_for_status()
     if r.status_code != 200:
         return None
     songs = r.json().get("data", [])
@@ -125,7 +155,7 @@ def sync():
 
     for tpl in tidal_playlists:
         name = tpl.name
-        print(f"Sincronizando: {name}")
+        print(f"Sincronizando: {name}", flush=True)
 
         if name in am_playlists:
             am_id = am_playlists[name]
@@ -144,10 +174,18 @@ def sync():
 
         if to_add:
             add_tracks_to_am_playlist(am_id, to_add)
-            print(f"  + {len(to_add)} canciones añadidas.")
+            print(f"  + {len(to_add)} canciones añadidas.", flush=True)
         else:
-            print("  Sin cambios.")
+            print("  Sin cambios.", flush=True)
 
 
 if __name__ == "__main__":
-    sync()
+    try:
+        sync()
+    except requests.exceptions.HTTPError as e:
+        status = e.response.status_code if e.response is not None else None
+        if status in (401, 403):
+            print(f"Error {status}: el token de Apple Music ha caducado.", flush=True)
+            send_token_expired_email(status)
+            sys.exit(1)
+        raise
