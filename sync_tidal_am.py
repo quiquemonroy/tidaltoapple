@@ -79,8 +79,10 @@ def load_cache():
 
 
 def save_cache(cache):
-    with open(CACHE_FILE, "w") as f:
+    tmp_file = CACHE_FILE + ".tmp"
+    with open(tmp_file, "w") as f:
         json.dump(cache, f)
+    os.replace(tmp_file, CACHE_FILE)
 
 
 def send_email(subject, body):
@@ -524,6 +526,8 @@ def sync_playlists_tidal_to_am(tidal, cache, stats, errors):
             msg = f"Error procesando playlist '{name}': {e}"
             print(f"  {msg}", flush=True)
             errors.append(msg)
+        finally:
+            save_cache(cache)
 
     if tidal_names:
         for pl in am_pl_items:
@@ -547,6 +551,7 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
     am_cids_set = {c for c in am_cids if c}
     print(f"  Leídas {len(am_cids_set)} canciones en AM. Obteniendo metadatos faltantes...", flush=True)
     enrich_am_songs_meta(list(am_cids_set), cache, errors)
+    save_cache(cache)
 
     to_add_am = []
     total_t = len(tidal_favs)
@@ -556,6 +561,7 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
             to_add_am.append(am_song_id)
             am_cids_set.add(am_song_id)
         if idx % 50 == 0 or idx == total_t:
+            save_cache(cache)
             print(f"  [Tidal -> AM] Revisadas {idx}/{total_t} favoritas ({len(to_add_am)} pendientes de añadir)...", flush=True)
     if to_add_am:
         added = add_to_am_library("songs", to_add_am, errors)
@@ -579,6 +585,7 @@ def sync_favorite_tracks(tidal, cache, stats, errors):
                 errors.append(f"Error añadiendo canción {tid} a favoritas de Tidal: {e}")
             time.sleep(0.15)
         if idx % 50 == 0 or idx == total_a:
+            save_cache(cache)
             print(f"  [AM -> Tidal] Revisadas {idx}/{total_a} canciones (+{added_tidal} añadidas)...", flush=True)
     if added_tidal:
         stats["fav_tracks_tidal"] += added_tidal
@@ -598,6 +605,7 @@ def sync_favorite_albums(tidal, cache, stats, errors):
     am_cids_set = {c for c in am_cids if c}
     print(f"  Leídos {len(am_cids_set)} álbumes en AM. Obteniendo metadatos faltantes...", flush=True)
     enrich_am_albums_meta(list(am_cids_set), cache, errors)
+    save_cache(cache)
 
     to_add_am = []
     total_t = len(tidal_albums)
@@ -607,6 +615,7 @@ def sync_favorite_albums(tidal, cache, stats, errors):
             to_add_am.append(am_album_id)
             am_cids_set.add(am_album_id)
         if idx % 25 == 0 or idx == total_t:
+            save_cache(cache)
             print(f"  [Tidal -> AM] Revisados {idx}/{total_t} álbumes ({len(to_add_am)} pendientes de añadir)...", flush=True)
     if to_add_am:
         added = add_to_am_library("albums", to_add_am, errors)
@@ -630,6 +639,7 @@ def sync_favorite_albums(tidal, cache, stats, errors):
                 errors.append(f"Error añadiendo álbum {tid} a Tidal: {e}")
             time.sleep(0.15)
         if idx % 25 == 0 or idx == total_a:
+            save_cache(cache)
             print(f"  [AM -> Tidal] Revisados {idx}/{total_a} álbumes (+{added_tidal} añadidos)...", flush=True)
     if added_tidal:
         stats["albums_tidal"] += added_tidal
