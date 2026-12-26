@@ -532,8 +532,9 @@ def am_fetch_recently_added(errors, max_items=100):
 
 def tidal_recent(fetch_fn, limit=50):
     try:
-        return fetch_fn(limit=limit, offset=0, order="DATE", order_direction="DESC")
-    except TypeError:
+        from tidalapi.types import ItemOrder, OrderDirection
+        return fetch_fn(limit=limit, offset=0, order=ItemOrder.Date, order_direction=OrderDirection.Descending)
+    except (ImportError, AttributeError, TypeError):
         try:
             return fetch_fn(limit=limit, offset=0)
         except TypeError:
