@@ -207,7 +207,6 @@ def find_am_album_by_upc(upc, cache):
 
 
 def add_to_am_library(resource_type, ids):
-    # resource_type: "songs" o "albums"
     for i in range(0, len(ids), 25):
         batch = ids[i : i + 25]
         url = f"https://amp-api.music.apple.com/v1/me/library?ids[{resource_type}]={','.join(batch)}"
@@ -221,6 +220,16 @@ def create_am_playlist(name):
     r = am_request("POST", url, json={"attributes": {"name": name}})
     r.raise_for_status()
     return r.json()["data"][0]["id"]
+
+
+def delete_am_playlist(playlist_id):
+    url = f"https://amp-api.music.apple.com/v1/me/library/playlists/{playlist_id}"
+    r = am_request("DELETE", url)
+    if r.status_code not in (200, 204):
+        print(f"  No se pudo borrar la playlist {playlist_id} (HTTP {r.status_code}).", flush=True)
+        return False
+    time.sleep(0.3)
+    return True
 
 
 def add_tracks_to_am_playlist(playlist_id, song_ids):
@@ -298,69 +307,54 @@ def find_tidal_album(tidal, meta, cache):
 
 # --- BLOQUES DE SINCRONIZACIÓN ---
 
-def sync_playlists(tidal, cache):
-    print("\n=== Sincronizando Playlists ===", flush=True)
+def sync_playlists_tidal_to_am(tidal, cache):
+    print("\n=== Sincronizando Playlists (Tidal -> Apple Music) ===", flush=True)
     am_pl_items = am_paginate("https://amp-api.music.apple.com/v1/me/library/playlists?limit=100")
     am_playlists = {pl["attributes"]["name"]: pl["id"] for pl in am_pl_items}
-    tidal_playlists = {pl.name: pl for pl in tidal.user.playlists()}
+    tidal_playlists = tidal.user.playlists()
+    tidal_names = {tpl.name for tpl in tidal_playlists}
 
-    all_names = sorted(set(am_playlists.keys()) | set(tidal_playlists.keys()))
-
-    for name in all_names:
+    # 1. Crear o actualizar playlists de Tidal en Apple Music
+    for tpl in tidal_playlists:
+        name = tpl.name
         print(f"Playlist: {name}", flush=True)
-        tpl = tidal_playlists.get(name)
-        am_id = am_playlists.get(name)
 
-        if not am_id:
-            am_id = create_am_playlist(name)
-            am_tracks_raw = []
-        else:
+        if name in am_playlists:
+            am_id = am_playlists[name]
             am_tracks_raw = am_paginate(
                 f"https://amp-api.music.apple.com/v1/me/library/playlists/{am_id}/tracks?limit=100"
             )
-
-        if not tpl:
-            tpl = tidal.user.create_playlist(name, "")
-            tidal_tracks = []
+            am_cids_set = {c for c in (extract_am_catalog_id(t) for t in am_tracks_raw) if c}
         else:
-            tidal_tracks = tpl.tracks()
+            am_id = create_am_playlist(name)
+            am_cids_set = set()
 
-        am_cids = [extract_am_catalog_id(t) for t in am_tracks_raw]
-        am_cids_set = {c for c in am_cids if c}
-        enrich_am_songs_meta(list(am_cids_set), cache)
-
-        tidal_ids_set = {t.id for t in tidal_tracks}
-
-        # Tidal -> Apple Music
         to_add_am = []
-        for t in tidal_tracks:
+        for t in tpl.tracks():
             am_song_id = find_am_song_by_isrc(getattr(t, "isrc", None), cache)
             if am_song_id and am_song_id not in am_cids_set:
                 to_add_am.append(am_song_id)
                 am_cids_set.add(am_song_id)
+
         if to_add_am:
             add_tracks_to_am_playlist(am_id, to_add_am)
             print(f"  -> AM: +{len(to_add_am)} canciones", flush=True)
+        else:
+            print("  Sin cambios.", flush=True)
 
-        # Apple Music -> Tidal
-        to_add_tidal = []
-        for cid in am_cids:
-            if not cid:
-                continue
-            meta = cache["am_song_to_meta"].get(cid)
-            tid = find_tidal_track(tidal, meta, cache)
-            if tid and tid not in tidal_ids_set:
-                to_add_tidal.append(tid)
-                tidal_ids_set.add(tid)
-        if to_add_tidal:
-            for i in range(0, len(to_add_tidal), 50):
-                tpl.add(to_add_tidal[i : i + 50])
-                time.sleep(0.5)
-            print(f"  -> Tidal: +{len(to_add_tidal)} canciones", flush=True)
+    # 2. Borrar en Apple Music las playlists que no existen en Tidal
+    if tidal_names:
+        for pl in am_pl_items:
+            attrs = pl.get("attributes", {})
+            name = attrs.get("name", "")
+            can_edit = attrs.get("canEdit", True)
+            if name not in tidal_names and can_edit:
+                print(f"Borrando en AM (no está en Tidal): {name}", flush=True)
+                delete_am_playlist(pl["id"])
 
 
 def sync_favorite_tracks(tidal, cache):
-    print("\n=== Sincronizando Canciones Favoritas ===", flush=True)
+    print("\n=== Sincronizando Canciones Favoritas (Tidal <-> Apple Music) ===", flush=True)
     tidal_favs = tidal.user.favorites.tracks()
     tidal_ids_set = {t.id for t in tidal_favs}
 
@@ -397,7 +391,7 @@ def sync_favorite_tracks(tidal, cache):
 
 
 def sync_favorite_albums(tidal, cache):
-    print("\n=== Sincronizando Álbumes ===", flush=True)
+    print("\n=== Sincronizando Álbumes (Tidal <-> Apple Music) ===", flush=True)
     tidal_albums = tidal.user.favorites.albums()
     tidal_ids_set = {a.id for a in tidal_albums}
 
@@ -437,7 +431,7 @@ def sync_all():
     cache = load_cache()
     try:
         tidal = get_tidal_session()
-        sync_playlists(tidal, cache)
+        sync_playlists_tidal_to_am(tidal, cache)
         sync_favorite_tracks(tidal, cache)
         sync_favorite_albums(tidal, cache)
         print("\nSincronización completada.", flush=True)
