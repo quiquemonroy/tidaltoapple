@@ -662,8 +662,8 @@ def sync_all():
     try:
         tidal = get_tidal_session()
         sync_playlists_tidal_to_am(tidal, cache, stats, errors)
-        sync_favorite_tracks(tidal, cache, stats, errors)
         sync_favorite_albums(tidal, cache, stats, errors)
+        sync_favorite_tracks(tidal, cache, stats, errors)
         print(f"\nSincronización completada. Errores/omisiones: {len(errors)}", flush=True)
         if len(errors) >= ERROR_EMAIL_THRESHOLD:
             send_summary_email(stats, errors)
